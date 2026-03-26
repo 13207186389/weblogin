@@ -22,12 +22,21 @@ const firebaseConfig = {
   appId: process.env.NEXT_PUBLIC_FIREBASE_APP_ID || "",
 };
 
+const isServer = typeof window === "undefined";
+
 // Initialize Firebase
 const app = !getApps().length ? initializeApp(firebaseConfig) : getApp();
-const auth = getAuth(app);
+const auth = (() => {
+  try {
+    return getAuth(app);
+  } catch {
+    console.warn("Firebase Auth is unavailable. Check NEXT_PUBLIC_FIREBASE_* environment variables.");
+    return null;
+  }
+})();
 const storage = getStorage(app);
 const db =
-  typeof window === "undefined"
+  isServer
     ? getFirestore(app)
     : (() => {
         try {

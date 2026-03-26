@@ -2,7 +2,6 @@
 
 import { zodResolver } from "@hookform/resolvers/zod";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import {
@@ -10,23 +9,17 @@ import {
   GoogleAuthProvider,
   signInWithPopup,
 } from "firebase/auth";
-import { auth, db } from "@/lib/firebase";
-import { doc, getDoc, setDoc } from "firebase/firestore";
+import { auth } from "@/lib/firebase";
 import { useState } from "react";
-import { Eye, EyeOff, Sparkles, Mail } from "lucide-react";
+import { Eye, EyeOff } from "lucide-react";
 import Image from "next/image";
 
-import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useToast } from "@/hooks/use-toast";
-import { sendWelcomeEmailDirect } from "@/lib/email-utils";
-import { handleFirstLogin } from "@/lib/automated-email-service";
 import { AnimatedCharacters } from "@/components/ui/animated-characters";
 import { InteractiveHoverButton } from "@/components/ui/interactive-hover-button";
-import { toPublicProfile } from "@/lib/public-profile";
-import { getAdminEmails } from "./actions";
 
 const loginSchema = z.object({
   email: z.string().email({ message: "Please enter a valid email address." }),
@@ -38,12 +31,12 @@ const loginSchema = z.object({
 type LoginFormValues = z.infer<typeof loginSchema>;
 
 export default function LoginPage() {
-  const router = useRouter();
   const { toast } = useToast();
   const [showPassword, setShowPassword] = useState(false);
   const [isTyping, setIsTyping] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState("");
+  const [success, setSuccess] = useState("");
 
   const form = useForm<LoginFormValues>({
     resolver: zodResolver(loginSchema),
@@ -59,44 +52,18 @@ export default function LoginPage() {
   const onSubmit = async (values: LoginFormValues) => {
     setIsLoading(true);
     setError("");
+    setSuccess("");
     try {
-      const userCredential = await signInWithEmailAndPassword(
-        auth,
-        values.email,
-        values.password,
-      );
-      const user = userCredential.user;
-
-      const userDocRef = doc(db, "users", user.uid);
-      const userDocSnap = await getDoc(userDocRef);
-
-      // Handle first login automation
-      if (userDocSnap.exists()) {
-        const userData = userDocSnap.data();
-        await setDoc(
-          doc(db, "publicProfiles", user.uid),
-          toPublicProfile({ uid: user.uid, ...userData }),
-          { merge: true },
-        );
-        await handleFirstLogin(
-          user.uid,
-          user.email!,
-          userData.displayName || user.email!,
-        );
+      if (!auth) {
+        throw new Error("Firebase Auth is unavailable. Please configure NEXT_PUBLIC_FIREBASE_* environment variables.");
       }
 
-      if (userDocSnap.exists()) {
-        const userData = userDocSnap.data();
-        if (userData.role === "admin") {
-          router.push("/admin");
-        } else if (userData.role === "employer") {
-          router.push("/employer/dashboard");
-        } else {
-          router.push("/dashboard");
-        }
-      } else {
-        router.push("/dashboard");
-      }
+      await signInWithEmailAndPassword(auth, values.email, values.password);
+      setSuccess("Signed in successfully.");
+      toast({
+        title: "Signed In",
+        description: "You are now authenticated.",
+      });
     } catch (err: any) {
       setError(err.message || "Invalid email or password. Please try again.");
       toast({
@@ -112,78 +79,16 @@ export default function LoginPage() {
   const handleGoogleSignIn = async () => {
     const provider = new GoogleAuthProvider();
     try {
-      const result = await signInWithPopup(auth, provider);
-      const user = result.user;
-
-      const userDocRef = doc(db, "users", user.uid);
-      const userDocSnap = await getDoc(userDocRef);
-
-      if (!userDocSnap.exists()) {
-        // New user logic
-        const adminEmails = await getAdminEmails();
-        const isAdmin = user.email ? adminEmails.includes(user.email.toLowerCase()) : false;
-
-        const emailDomain = user.email?.split("@")[1];
-        const role = isAdmin ? "admin" : (emailDomain === "gmail.com" ? "employee" : "employer");
-
-        const nameParts = user.displayName?.split(" ") || [];
-        const firstName = nameParts[0] || "";
-        const lastName = nameParts.slice(1).join(" ") || "";
-
-        const userData = {
-          uid: user.uid,
-          displayName: user.displayName,
-          email: user.email,
-          role: role,
-          photoURL: user.photoURL,
-          firstName: firstName,
-          lastName: lastName,
-          ...(role === "employer" && { companyName: user.displayName }),
-        };
-
-        await setDoc(userDocRef, userData);
-        await setDoc(
-          doc(db, "publicProfiles", user.uid),
-          toPublicProfile(userData as any),
-          { merge: true },
-        );
-
-        const emailSent = await sendWelcomeEmailDirect(
-          user.email!,
-          user.displayName!,
-        );
-
-        // Handle first login for new Google users
-        await handleFirstLogin(user.uid, user.email!, user.displayName!);
-
-        toast({
-          title: "Account Created",
-          description: "Welcome! Your account has been set up.",
-        });
-
-        if (role === "admin") {
-          router.push("/admin");
-        } else if (role === "employer") {
-          router.push("/employer/dashboard");
-        } else {
-          router.push("/dashboard");
-        }
-      } else {
-        // Existing user logic
-        await setDoc(
-          doc(db, "publicProfiles", user.uid),
-          toPublicProfile({ uid: user.uid, ...userDocSnap.data() }),
-          { merge: true },
-        );
-        const userData = userDocSnap.data();
-        if (userData.role === "admin") {
-          router.push("/admin");
-        } else if (userData.role === "employer") {
-          router.push("/employer/dashboard");
-        } else {
-          router.push("/dashboard");
-        }
+      if (!auth) {
+        throw new Error("Firebase Auth is unavailable. Please configure NEXT_PUBLIC_FIREBASE_* environment variables.");
       }
+
+      await signInWithPopup(auth, provider);
+      setSuccess("Google sign-in successful.");
+      toast({
+        title: "Signed In",
+        description: "Google authentication completed.",
+      });
     } catch (err: any) {
       toast({
         title: "Google Sign-In Failed",
@@ -197,7 +102,7 @@ export default function LoginPage() {
     <div className="min-h-screen max-h-screen overflow-hidden grid lg:grid-cols-2">
       {/* Left Content Section with Animated Characters */}
       <div className="relative hidden lg:flex flex-col justify-between bg-gradient-to-br from-gray-400 via-gray-500 to-gray-600 dark:from-white/90 dark:via-white/80 dark:to-white/70 p-12 text-white dark:text-gray-900">
-        <div className="relative z-20">
+        {/* <div className="relative z-20">
           <Link
             href="/"
             className="flex items-center gap-2 text-lg font-semibold"
@@ -211,7 +116,7 @@ export default function LoginPage() {
             />
             <span>CareerCompass</span>
           </Link>
-        </div>
+        </div> */}
 
         <div className="relative z-20 flex items-end justify-center h-[500px]">
           <AnimatedCharacters
@@ -221,32 +126,24 @@ export default function LoginPage() {
           />
         </div>
 
-        <div className="relative z-20 flex items-center gap-8 text-sm text-gray-600 dark:text-gray-700">
-          <a
-            href="/privacy-policy"
-            className="hover:text-gray-900 dark:hover:text-black transition-colors"
-          >
-            Privacy Policy
-          </a>
-          <a
-            href="/terms"
-            className="hover:text-gray-900 dark:hover:text-black transition-colors"
-          >
-            Terms of Service
-          </a>
-        </div>
+      
+
+        {/* <div className="relative z-20 flex items-center gap-8 text-sm text-gray-600 dark:text-gray-700">
+          <span>Secure authentication</span>
+          <span>Firebase powered</span>
+        </div> */}
 
         {/* Decorative elements */}
-        <div className="absolute inset-0 bg-grid-white/[0.05] bg-[size:20px_20px]" />
+        {/* <div className="absolute inset-0 bg-grid-white/[0.05] bg-[size:20px_20px]" />
         <div className="absolute top-1/4 right-1/4 size-64 bg-gray-400/20 dark:bg-gray-300/30 rounded-full blur-3xl" />
-        <div className="absolute bottom-1/4 left-1/4 size-96 bg-gray-300/20 dark:bg-gray-200/20 rounded-full blur-3xl" />
+        <div className="absolute bottom-1/4 left-1/4 size-96 bg-gray-300/20 dark:bg-gray-200/20 rounded-full blur-3xl" /> */}
       </div>
 
       {/* Right Login Section */}
       <div className="flex items-center justify-center p-8 bg-background">
         <div className="w-full max-w-[420px]">
           {/* Mobile Logo */}
-          <div className="lg:hidden flex items-center justify-center gap-2 text-lg font-semibold mb-12">
+          {/* <div className="lg:hidden flex items-center justify-center gap-2 text-lg font-semibold mb-12">
             <Image
               src="https://i.postimg.cc/nLrDYrHW/icon.png"
               alt="CareerCompass logo"
@@ -255,7 +152,7 @@ export default function LoginPage() {
               className="dark:bg-white dark:p-1 dark:rounded-md"
             />
             <span>CareerCompass</span>
-          </div>
+          </div> */}
 
           {/* Header */}
           <div className="text-center mb-10">
@@ -331,17 +228,18 @@ export default function LoginPage() {
                   Remember for 30 days
                 </Label>
               </div>
-              <Link
-                href="/forgot-password"
-                className="text-sm text-primary hover:underline font-medium"
-              >
-                Forgot password?
-              </Link>
+              <span className="text-sm text-muted-foreground">Single-page mode</span>
             </div>
 
             {error && (
               <div className="p-3 text-sm text-destructive bg-destructive/10 border border-destructive/30 rounded-lg">
                 {error}
+              </div>
+            )}
+
+            {success && (
+              <div className="p-3 text-sm text-emerald-700 bg-emerald-100 border border-emerald-300 rounded-lg">
+                {success}
               </div>
             )}
 
@@ -354,7 +252,7 @@ export default function LoginPage() {
           </form>
 
           {/* Social Login */}
-          <div className="mt-6">
+          {/* <div className="mt-6">
             <InteractiveHoverButton
               type="button"
               text="Log in with Google"
@@ -375,17 +273,11 @@ export default function LoginPage() {
                 </svg>
               }
             />
-          </div>
+          </div> */}
 
           {/* Sign Up Link */}
           <div className="text-center text-sm text-muted-foreground mt-8">
-            Don&apos;t have an account?{" "}
-            <Link
-              href="/signup"
-              className="text-foreground font-medium hover:underline"
-            >
-              Sign Up
-            </Link>
+            This deployment keeps only the login page.
           </div>
         </div>
       </div>
